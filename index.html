@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Космический улов для Ксюши</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            touch-action: manipulation;
+            user-select: none;
+        }
+        canvas { 
+            background: #111133; 
+            border: 2px solid #ff69b4; 
+            border-radius: 10px; 
+            display: none; 
+            max-width: 100%; 
+        }
+        #startScreen, #endScreen {
+            text-align: center; 
+            background: #1a1a3a; 
+            color: white; 
+            padding: 30px; 
+            border-radius: 20px;
+            box-shadow: 0 0 30px rgba(255,105,180,0.5); 
+            max-width: 350px;
+        }
+        #endScreen { display: none; }
+        button {
+            background: #ff69b4;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            margin-top: 20px;
+            width: 100%;
+        }
+        button:active { transform: scale(0.95); }
+        .icon { font-size: 50px; animation: pulse 1.5s infinite; }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.3); }
+        }
+        p { font-size: 18px; color: #ddd; margin: 8px 0; }
+        h2 { color: #ff69b4; margin-bottom: 15px; }
+        .small { font-size: 14px; color: #aaa; }
+        #speedBtn {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            border: 1px solid #ff69b4;
+            padding: 8px 15px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            z-index: 100;
+            display: none;
+        }
+        #gameContainer {
+            position: relative;
+            display: inline-block;
+        }
+    </style>
+</head>
+<body>
+
+<div id="startScreen">
+    <div class="icon">🐱</div>
+    <h2>Космический улов для Ксюши</h2>
+    <p>Лови падающие звёзды ⭐<br>Уворачивайся от бомб 💣</p>
+    <p class="small">Двигай мышкой или пальцем<br>Собери 30 звёзд, чтобы победить! 😉</p>
+    <button id="startBtn">▶ Играть</button>
+</div>
+
+<div id="endScreen">
+    <div class="icon">🏆</div>
+    <h2 id="endTitle">Ура!</h2>
+    <p id="endMsg">Ты прошла, молодец. (мне было лень чёт придумывать в конце)</p>
+    <button id="restartBtn">🔄 Ещё раз</button>
+</div>
+
+<div id="gameContainer">
+    <button id="speedBtn">⚡ x1</button>
+    <canvas id="gameCanvas" width="360" height="550"></canvas>
+</div>
+
+<script>
+(function() {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    
+    const startScreen = document.getElementById('startScreen');
+    const endScreen = document.getElementById('endScreen');
+    const endTitle = document.getElementById('endTitle');
+    const endMsg = document.getElementById('endMsg');
+    const speedBtn = document.getElementById('speedBtn');
+
+    let basket, stars = [], bombs = [], score, gameRunning, winScore = 30;
+    let gameEnded = false;
+    let mouseX = W / 2;
+    let speed = 2.5;
+    let frame = 0;
+    let speedLevel = 0;
+    const speeds = [2.5, 3.5, 5, 1.5];
+    let gameLoopId = null;
+
+    speedBtn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (!gameRunning) return;
+        speedLevel = (speedLevel + 1) % speeds.length;
+        speed = speeds[speedLevel];
+        speedBtn.textContent = '⚡ x' + (speedLevel + 1);
+    });
+
+    canvas.addEventListener('touchstart', function(e) {
+        // Просто чтобы не было конфликтов
+    });
+
+    class Basket {
+        constructor() { 
+            this.w = 65; 
+            this.h = 40; 
+            this.x = W/2 - this.w/2; 
+            this.y = H - 65; 
+        }
+        update() {
+            let targetX = mouseX - this.w / 2;
+            targetX = Math.max(0, Math.min(W - this.w, targetX));
+            this.x += (targetX - this.x) * 0.3;
+        }
+        draw() {
+            ctx.font = '45px Arial';
+            ctx.fillText('🧺', this.x, this.y + this.h);
+        }
+    }
+
+    class Star {
+        constructor(speed) {
+            this.x = Math.random() * (W - 30);
+            this.y = -30;
+            this.speed = speed;
+            this.size = 28;
+        }
+        update() { this.y += this.speed; }
+        draw() { 
+            ctx.font = `${this.size}px Arial`; 
+            ctx.fillText('⭐', this.x, this.y); 
+        }
+    }
+
+    class Bomb {
+        constructor(speed) {
+            this.x = Math.random() * (W - 30);
+            this.y = -30;
+            this.speed = speed;
+            this.size = 28;
+        }
+        update() { this.y += this.speed; }
+        draw() { 
+            ctx.font = `${this.size}px Arial`; 
+            ctx.fillText('💣', this.x, this.y); 
+        }
+    }
+
+    function startGame() {
+        startScreen.style.display = 'none';
+        endScreen.style.display = 'none';
+        canvas.style.display = 'block';
+        speedBtn.style.display = 'block';
+        basket = new Basket();
+        stars = []; bombs = []; score = 0;
+        gameRunning = true; gameEnded = false;
+        speed = speeds[0]; frame = 0; mouseX = W / 2;
+        speedLevel = 0;
+        speedBtn.textContent = '⚡ x1';
+        if (gameLoopId) cancelAnimationFrame(gameLoopId);
+        gameLoop();
+    }
+
+    function endGame(won) {
+        if (gameEnded) return;
+        gameEnded = true; gameRunning = false;
+        canvas.style.display = 'none';
+        speedBtn.style.display = 'none';
+        endScreen.style.display = 'block';
+        if (gameLoopId) {
+            cancelAnimationFrame(gameLoopId);
+            gameLoopId = null;
+        }
+        if (won) {
+            endTitle.innerText = 'Ура!';
+            endMsg.innerText = 'Ты прошла, молодец. (мне было лень чёт придумывать в конце)';
+        } else {
+            endTitle.innerText = 'Бум!';
+            endMsg.innerText = 'Осторожнее с бомбами! Попробуй снова 💪';
+        }
+    }
+
+    function gameLoop() {
+        if (!gameRunning) return;
+        frame++;
+        ctx.clearRect(0, 0, W, H);
+
+        basket.update();
+        basket.draw();
+
+        if (Math.random() < 0.035) stars.push(new Star(speed + Math.random()));
+        if (Math.random() < 0.018) bombs.push(new Bomb(speed + Math.random()));
+
+        for (let i = stars.length-1; i >= 0; i--) {
+            stars[i].update(); 
+            stars[i].draw();
+            
+            if (stars[i].y > H + 40) { stars.splice(i,1); continue; }
+            
+            if (stars[i].x > basket.x && stars[i].x < basket.x + basket.w &&
+                stars[i].y > basket.y && stars[i].y < basket.y + basket.h) {
+                stars.splice(i,1); 
+                score++;
+            }
+        }
+
+        for (let i = bombs.length-1; i >= 0; i--) {
+            bombs[i].update(); 
+            bombs[i].draw();
+            
+            if (bombs[i].y > H + 40) { bombs.splice(i,1); continue; }
+            
+            if (bombs[i].x > basket.x && bombs[i].x < basket.x + basket.w &&
+                bombs[i].y > basket.y && bombs[i].y < basket.y + basket.h) {
+                endGame(false); 
+                return;
+            }
+        }
+
+        ctx.fillStyle = '#ff69b4'; 
+        ctx.font = 'bold 22px Arial';
+        ctx.fillText(`⭐ ${score}/${winScore}`, 15, 35);
+        
+        ctx.fillStyle = '#aaa';
+        ctx.font = '12px Arial';
+        ctx.fillText(`Скорость: ${speed.toFixed(1)}`, 15, 55);
+
+        if (score >= winScore) { endGame(true); return; }
+        gameLoopId = requestAnimationFrame(gameLoop);
+    }
+
+    canvas.addEventListener('mousemove', e => {
+        let rect = canvas.getBoundingClientRect();
+        mouseX = e.clientX - rect.left;
+    });
+    canvas.addEventListener('touchmove', e => {
+        e.preventDefault();
+        let touch = e.touches[0];
+        let rect = canvas.getBoundingClientRect();
+        mouseX = touch.clientX - rect.left;
+    });
+    canvas.addEventListener('touchstart', e => {
+        e.preventDefault();
+        let touch = e.touches[0];
+        let rect = canvas.getBoundingClientRect();
+        mouseX = touch.clientX - rect.left;
+    });
+
+    document.getElementById('startBtn').onclick = () => { 
+        startGame(); 
+    };
+    document.getElementById('restartBtn').onclick = () => { 
+        startGame(); 
+    };
+})();
+</script>
+</body>
+</html>
